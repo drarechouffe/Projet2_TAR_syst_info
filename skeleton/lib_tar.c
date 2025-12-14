@@ -1,4 +1,7 @@
 #include "lib_tar.h"
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 /**
  * Checks whether the archive is valid.
@@ -17,8 +20,66 @@
  */
 int check_archive(int tar_fd) {
     // TODO
+    tar_header_t header;
+    int count = 0;
+
+    while (1) {
+        if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
+            return -3;
+        }
+
+        // se placer au début du fichier TAR
+        lseek(tar_fd, 0, SEEK_SET);
+
+        // tester si le header est nul (du coup la fin du fichier TAR)
+        int empty = 1;
+        for (int i = 0;i < 512; i++){
+            if (((unsigned char*)&header)[i] != 0){
+                empty = 0;
+                break;
+            }
+        }
+        if (empty){
+            return count;
+        }
+
+        // verification pour magic
+        if (memcpy(header.magic, "ustar", 5) != 0 || header.magic[5] != '\0'){
+            return -1;
+        }
+
+        // verification pour version
+        if (header.version[0] != '0' || header.version[1] != '0'){
+            return -2;
+        }
+
+        // verification pour checksum
+        unsigned int sum = 0;
+        unsigned char *bytes = (unsigned char *)&header;
+        for (int i = 0;i < 512; i++){
+            if (i >= 148 && i < 156){
+                sum += ' ';
+            }
+            else{
+                sum += bytes[i];
+            }
+
+        }
+        
+        unsigned int var = strtol(header.chksum, NULL, 8);
+        if (sum != var){
+            return -3;
+        }
+        count++;
+        
+        // skip les données du fichier
+        int size = TAR_INT(header.size);
+        int skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+    }
     return 0;
 }
+
 
 /**
  * Checks whether an entry exists in the archive.
