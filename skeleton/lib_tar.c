@@ -1,5 +1,6 @@
 #include "lib_tar.h"
 #include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -23,13 +24,13 @@ int check_archive(int tar_fd) {
     tar_header_t header;
     int count = 0;
 
+    // se placer au début du fichier TAR
+    lseek(tar_fd, 0, SEEK_SET);
+
     while (1) {
         if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
             return -3;
         }
-
-        // se placer au début du fichier TAR
-        lseek(tar_fd, 0, SEEK_SET);
 
         // tester si le header est nul (du coup la fin du fichier TAR)
         int empty = 1;
@@ -44,7 +45,7 @@ int check_archive(int tar_fd) {
         }
 
         // verification pour magic
-        if (memcpy(header.magic, "ustar", 5) != 0 || header.magic[5] != '\0'){
+        if (memcmp(header.magic, TMAGIC, 5) != 0 || header.magic[5] != '\0'){
             return -1;
         }
 
@@ -53,7 +54,7 @@ int check_archive(int tar_fd) {
             return -2;
         }
 
-        // verification pour checksum
+        // verification pour checksum (on additionne tout les octets du HEADER sauf ceux du cheksum)
         unsigned int sum = 0;
         unsigned char *bytes = (unsigned char *)&header;
         for (int i = 0;i < 512; i++){
@@ -66,7 +67,11 @@ int check_archive(int tar_fd) {
 
         }
         
-        unsigned int var = strtol(header.chksum, NULL, 8);
+        // strtol permet de transformer une chaîne de caractères en un entier 
+        char chkbuffer[9];
+        memcpy(chkbuffer, header.chksum, 8);
+        chkbuffer[8] = '\0';
+        unsigned int var = strtol(chkbuffer, NULL, 8);
         if (sum != var){
             return -3;
         }
@@ -91,7 +96,51 @@ int check_archive(int tar_fd) {
  *         any other value otherwise.
  */
 int exists(int tar_fd, char *path) {
-    // TODO
+    tar_header_t header;
+
+    lseek(tar_fd, 0, SEEK_SET);
+
+    while (1){
+        if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
+            return 0;
+        }
+
+
+        // tester si le header est nul (du coup la fin du fichier TAR)
+        int empty = 1;
+        for (int i = 0;i < 512; i++){
+            if (((unsigned char*)&header)[i] != 0){
+                empty = 0;
+                break;
+            }
+        }
+        if (empty){
+            return 0;
+        }
+        
+        // comparer path avec le nom du header pour vérifier si il existe une entrée
+        char namebuffer[101];
+        memcpy(namebuffer, header.name, 100);
+        namebuffer[100] = '\0';
+
+        unsigned int i = 0;
+        while (i < 100 && path[i] != '\0' && namebuffer[i] != '\0'){
+            if (path[i] != namebuffer[i]){  // si différent -> break pour passer au prochain header
+                break;
+            }
+            i++;
+        }
+
+        if (path[i] == '\0' && namebuffer[i] == '\0'){
+            return 1;
+        }
+        
+        int size = TAR_INT(header.size);
+        int skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+
+    }
+
     return 0;
 }
 
@@ -105,7 +154,53 @@ int exists(int tar_fd, char *path) {
  *         any other value otherwise.
  */
 int is_dir(int tar_fd, char *path) {
-    // TODO
+    tar_header_t header;
+
+    lseek(tar_fd, 0, SEEK_SET);
+
+    while (1){
+        if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
+            return 0;
+        }
+
+
+        // tester si le header est nul (du coup la fin du fichier TAR)
+        int empty = 1;
+        for (int i = 0;i < 512; i++){
+            if (((unsigned char*)&header)[i] != 0){
+                empty = 0;
+                break;
+            }
+        }
+        if (empty){
+            return 0;
+        }
+        
+        // comparer path avec le nom du header pour vérifier si il existe une entrée
+        char namebuffer[101];
+        memcpy(namebuffer, header.name, 100);
+        namebuffer[100] = '\0';
+
+        unsigned int i = 0;
+        while (i < 100 && path[i] != '\0' && namebuffer[i] != '\0'){
+            if (path[i] != namebuffer[i]){  // si différent -> break pour passer au prochain header
+                break;
+            }
+            i++;
+        }
+
+        if (path[i] == '\0' && namebuffer[i] == '\0'){
+            if (header.typeflag == DIRTYPE){  // la seule différence ici c'est qu'on vérifie le flag du header
+                return 1;
+            }
+        }
+        
+        int size = TAR_INT(header.size);
+        int skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+
+    }
+
     return 0;
 }
 
@@ -119,9 +214,56 @@ int is_dir(int tar_fd, char *path) {
  *         any other value otherwise.
  */
 int is_file(int tar_fd, char *path) {
-    // TODO
+    tar_header_t header;
+
+    lseek(tar_fd, 0, SEEK_SET);
+
+    while (1){
+        if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
+            return 0;
+        }
+
+
+        // tester si le header est nul (du coup la fin du fichier TAR)
+        int empty = 1;
+        for (int i = 0;i < 512; i++){
+            if (((unsigned char*)&header)[i] != 0){
+                empty = 0;
+                break;
+            }
+        }
+        if (empty){
+            return 0;
+        }
+        
+        // comparer path avec le nom du header pour vérifier si il existe une entrée
+        char namebuffer[101];
+        memcpy(namebuffer, header.name, 100);
+        namebuffer[100] = '\0';
+
+        unsigned int i = 0;
+        while (i < 100 && path[i] != '\0' && namebuffer[i] != '\0'){
+            if (path[i] != namebuffer[i]){  // si différent -> break pour passer au prochain header
+                break;
+            }
+            i++;
+        }
+
+        if (path[i] == '\0' && namebuffer[i] == '\0'){
+            if (header.typeflag == REGTYPE || header.typeflag ==  AREGTYPE){  // la seule différence ici c'est qu'on vérifie le flag du header (deux choix REGTYPE ou AREGTYPE)
+                return 1;
+            }
+        }
+        
+        int size = TAR_INT(header.size);
+        int skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+
+    }
+
     return 0;
 }
+
 
 /**
  * Checks whether an entry exists in the archive and is a symlink.
@@ -132,7 +274,53 @@ int is_file(int tar_fd, char *path) {
  *         any other value otherwise.
  */
 int is_symlink(int tar_fd, char *path) {
-    // TODO
+    tar_header_t header;
+
+    lseek(tar_fd, 0, SEEK_SET);
+
+    while (1){
+        if (read(tar_fd, &header, sizeof(tar_header_t)) != sizeof(tar_header_t)){
+            return 0;
+        }
+
+
+        // tester si le header est nul (du coup la fin du fichier TAR)
+        int empty = 1;
+        for (int i = 0;i < 512; i++){
+            if (((unsigned char*)&header)[i] != 0){
+                empty = 0;
+                break;
+            }
+        }
+        if (empty){
+            return 0;
+        }
+        
+        // comparer path avec le nom du header pour vérifier si il existe une entrée
+        char namebuffer[101];
+        memcpy(namebuffer, header.name, 100);
+        namebuffer[100] = '\0';
+
+        unsigned int i = 0;
+        while (i < 100 && path[i] != '\0' && namebuffer[i] != '\0'){
+            if (path[i] != namebuffer[i]){  // si différent -> break pour passer au prochain header
+                break;
+            }
+            i++;
+        }
+
+        if (path[i] == '\0' && namebuffer[i] == '\0'){
+            if (header.typeflag == SYMTYPE){  // la seule différence ici c'est qu'on vérifie le flag du header
+                return 1;
+            }
+        }
+        
+        int size = TAR_INT(header.size);
+        int skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+
+    }
+
     return 0;
 }
 
