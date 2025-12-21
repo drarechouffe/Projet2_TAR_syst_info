@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 /**
@@ -348,9 +349,78 @@ int is_symlink(int tar_fd, char *path) {
  *         1 in case of success,
  *         -1 in case of error.
  */
+
 int list(int tar_fd, char *path, char **entries, size_t *no_entries) {
-    // TODO
-    return 0;
+    struct posix_header hdr;
+    size_t max = *no_entries;
+    size_t count = 0;
+    int found_dir = 0;
+
+    if (!path){
+        path = "";
+    }
+
+    size_t path_len = strlen(path);
+    
+
+    if (lseek(tar_fd, 0, SEEK_SET) < 0)
+        return -1;
+
+    while (read(tar_fd, &hdr, 512) == 512) {
+
+        // test fin d'archive
+        const unsigned char *p = (const unsigned char *)&hdr;
+        int is_zero = 1;
+        for (int i = 0; i < 512; i++){
+            if (p[i] != 0){
+                is_zero = 0;
+                break;
+            }
+        }
+
+        if (is_zero) break;
+        size_t size = strtol(hdr.size, NULL, 8);
+        const char *name = hdr.name;
+
+        // vérifie si l'entrée correspond au path lui-même
+        if (strcmp(name, path) == 0 && hdr.typeflag == '5')
+            found_dir = 1;
+
+        // vérifie si l'entrée est un enfant direct
+        const char *rest = name + path_len;
+        if (path_len == 0){
+            const char *slash = strchr(rest, '/');
+            if (!slash || slash == rest + strlen(rest) - 1){
+                if (count < max) strcpy(entries[count], name);
+                count++;
+                found_dir = 1;
+            }
+        }else {
+            if (strncmp(name, path, path_len) == 0 && strcmp(name, path)!= 0){
+                if (*rest &&
+                (strchr(rest, '/') == rest + strlen(rest) - 1 ||
+                strchr(rest, '/') == NULL)){
+                    if (count < max) {
+                        strcpy(entries[count], name);
+                    }
+                    count++;
+                    found_dir = 1;
+                }
+            }
+        }
+            
+
+        // skip le contenu du file
+        off_t skip = ((size + 512 - 1) / 512) * 512;
+        if (lseek(tar_fd, skip, SEEK_CUR) < 0)
+            return -1;
+    }
+
+    if (!found_dir)
+        return 0;
+
+    *no_entries = count;
+    return 1;
 }
 
 /**
@@ -368,6 +438,63 @@ int list(int tar_fd, char *path, char **entries, size_t *no_entries) {
  *         -2 if an error occurred
  */
 int add_file(int tar_fd, char *filename, uint8_t *src, size_t len) {
-    // TODO
+    struct posix_header hdr;
+    char block[512];
+
+    // vérifie si le fichier existe déjà
+    if (lseek(tar_fd, 0, SEEK_SET) < 0)
+        return -2;
+
+    while (read(tar_fd, &hdr, 512) == 512) {
+        if (memcmp(&hdr, block, 512) == 0)
+            break;
+
+        if (strcmp(hdr.name, filename) == 0)
+            return -1;
+
+        size_t size = strtol(hdr.size, NULL, 8);
+        off_t skip = ((size + 511) / 512) * 512;
+        lseek(tar_fd, skip, SEEK_CUR);
+    }
+
+    // recule pour écriture avant les 2 blocs nuls
+    if (lseek(tar_fd, -1024, SEEK_CUR) < 0)
+        return -2;
+
+    // construit le header tar
+    memset(&hdr, 0, sizeof(hdr));
+    strncpy(hdr.name, filename, 100);
+    snprintf(hdr.size, 12, "%011o", (unsigned int)len);
+    hdr.typeflag = '0';
+    memcpy(hdr.magic, "ustar", 6);
+    memcpy(hdr.version, "00", 2);
+
+
+    // calcul checksum
+    memset(hdr.chksum, ' ', 8);
+    unsigned int sum = 0;
+    unsigned char *p = (unsigned char *)&hdr;
+    for (int i = 0; i < 512; i++)
+        sum += p[i];
+    snprintf(hdr.chksum, 8, "%06o", sum);
+    hdr.chksum[6] = '\0';
+    hdr.chksum[7] = ' ';
+
+    //écrit le header
+    if (write(tar_fd, &hdr, 512) != 512)
+        return -2;
+
+    // écit le contenu
+    if (write(tar_fd, src, len) != (ssize_t)len)
+        return -2;
+
+    size_t pad = (512 - (len % 512)) % 512;
+    char zero[512] = {0};
+    write(tar_fd, zero, pad);
+
+    // écrit les 2 blocs nuls de fin
+    write(tar_fd, zero, 512);
+    write(tar_fd, zero, 512);
+
     return 0;
 }
